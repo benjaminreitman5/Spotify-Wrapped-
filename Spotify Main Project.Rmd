@@ -99,8 +99,8 @@ library(purrr)
 library(progress)
 
 # ---- SPOTIFY API LOGIN ----
-Sys.setenv(SPOTIFY_CLIENT_ID = "5a99327e520f4967b3d1457dcede8b11")
-Sys.setenv(SPOTIFY_CLIENT_SECRET = "dae118b7da184a10bca692a9c109925c")
+Sys.setenv(SPOTIFY_CLIENT_ID = client_id)
+Sys.setenv(SPOTIFY_CLIENT_SECRET = "client_secret")
 
 access_token <- get_spotify_access_token()
 
