@@ -1,167 +1,20 @@
 ```{r}
-install.packages("tidyverse")
-install.packages("ggplot2")
-install.packages("janitor")
-install.packages("dplyr")
-install.packages("shiny")
-install.packages("DT")
-install.packages("spotifyr")
-
-```
-```{r}
-library("tidyverse")
-library("ggplot2")
-library("janitor")
-library("dplyr")
-library("shiny")
-library("janitor")
-library("DT")
-library("spotifyr")
-```
-
-```{r}
-spotify_wrapped <- read.csv("Spotify - spotify (4).csv")
-
-
-names(spotify_wrapped) <- c("Year_2016", "Rank_2016", "Song_2016", "Artist_2016", "Genre_2016", "Movement_2016", "Appearance_2016",
-                "Year_2017", "Rank_2017", "Song_2017", "Artist_2017", "Genre_2017", "Movement_2017", "Appearance_2017",
-                "Year_2018", "Rank_2018", "Song_2018", "Artist_2018", "Genre_2018", "Movement_2018", "Appearance_2018",
-                "Year_2019", "Rank_2019", "Song_2019", "Artist_2019", "Genre_2019", "Movement_2019", "Appearance_2019",
-                "Year_2020", "Rank_2020", "Song_2020", "Artist_2020", "Genre_2020", "Movement_2020", "Appearance_2020",
-                "Year_2021", "Rank_2021", "Song_2021", "Artist_2021", "Genre_2021", "Movement_2021", "Appearance_2021",
-                "Year_2022", "Rank_2022", "Song_2022", "Artist_2022", "Genre_2022", "Movement_2022", "Appearance_2022",
-                "Year_2023", "Rank_2023", "Song_2023", "Artist_2023", "Genre_2023", "Movement_2023", "Appearance_2023",
-                "Year_2024", "Rank_2024", "Song_2024", "Artist_2024", "Genre_2024", "Movement_2024", "Appearance_2024",
-                "Year_2025", "Rank_2025", "Song_2025", "Artist_2025", "Genre_2025", "Movement_2025", "Appearance_2025")
-```
-
-```{r}
-
-spotify_long <- spotify_wrapped %>%
-  pivot_longer(
-    cols = everything(),
-    names_to = c(".value", "year"),
-    names_pattern = "(.*)_(\\d{4})"
-  )
-
-spotify_long <- spotify_long %>%
-  select(-year)
-
-```
-
-```{r}
-# ----------------------------
-# 1. Clean artist names (fix collaborations)
-# ----------------------------
-spotify_long_clean <- spotify_long %>%
-  mutate(
-    Artist = str_replace_all(
-      Artist,
-      "\\s*(feat\\.|ft\\.|featuring|&|x|with|/|;)\\s*",
-      ", "
-    )
-  ) %>%
-  separate_rows(Artist, sep = ",") %>%
-  mutate(Artist = str_trim(Artist)) %>%
-  filter(Artist != "")
-
-
-# ----------------------------
-# 2. Build artist + genre counts
-# ----------------------------
-top_artists <- spotify_long_clean %>%
-  group_by(Artist, Genre) %>%
-  summarise(
-    Appearance = n(),
-    .groups = "drop"
-  )
-
-# ----------------------------
-# 3. FIXED: total appearances per artist
-# ----------------------------
-artist_totals <- top_artists %>%
-  group_by(Artist) %>%
-  summarise(
-    Total = sum(Appearance),
-    .groups = "drop"
-  ) %>%
-  arrange(desc(Total))
-
-# ----------------------------
-# 4. Keep top 15 artists overall
-# ----------------------------
-top15 <- artist_totals %>%
-  slice_head(n = 15)
-```
-
-```{r}
-library(purrr)
-library(progress)
-
-# ---- SPOTIFY API LOGIN ----
-Sys.setenv(SPOTIFY_CLIENT_ID = client_id)
-Sys.setenv(SPOTIFY_CLIENT_SECRET = client_secret)
-
-access_token <- get_spotify_access_token()
-
-# ---- FUNCTION TO GET ALBUM ART ----
-get_album_art <- function(song, artist) {
-  
-  result <- search_spotify(
-    q = paste(song, artist),
-    type = "track",
-    limit = 1,
-    authorization = access_token
-  )
-  
-  if (nrow(result) == 0) {
-    return(NA_character_)
-  }
-  
-  result$album.images[[1]]$url[1]
-}
-
-# ---- PROGRESS BAR ----
-pb <- progress_bar$new(
-  total = nrow(distinct(spotify_long, Song, Artist)),
-  format = "Downloading album art [:bar] :percent eta: :eta"
-)
-
-# ---- CREATE LOOKUP TABLE ----
-album_art_lookup <- spotify_long %>%
-  distinct(Song, Artist) %>%
-  mutate(
-    album_art = map2_chr(Song, Artist, ~{
-      
-      pb$tick()
-      
-      tryCatch(
-        get_album_art(.x, .y),
-        error = function(e) NA_character_
-      )
-    })
-  )
-
-# ---- JOIN ALBUM ART INTO MAIN DATA ----
-spotify_long <- spotify_long %>%
-  select(-any_of(c("album_art", "album_art.x", "album_art.y"))) %>%
-  left_join(album_art_lookup, by = c("Song", "Artist"))
-
-# ---- SAVE UPDATED DATA ----
-write.csv(
-  spotify_long,
-  "spotify_with_album_art.csv",
-  row.names = FALSE
-)
-```
-
-
-
-
-```{r}
 library(shiny)
 library(tidyverse)
 library(DT)
+library(janitor)
+
+# ---- LOAD SAVED DATA WITH ALBUM ART ----
+spotify_long <- read.csv("spotify_with_album_art.csv")
+
+spotify_long <- spotify_long %>%
+  mutate(
+    Year = as.numeric(Year),
+    Rank = as.numeric(Rank),
+    Movement = as.numeric(Movement),
+    Appearance = as.numeric(Appearance),
+    album_art = as.character(album_art)
+  )
 
 # ---- SPOTIFY COLORS ----
 spotify_green <- "#1DB954"
@@ -208,14 +61,6 @@ clean_artists <- function(data) {
     ) %>%
     filter(!is.na(Artist), Artist != "", !is.na(Song), Song != "")
 }
-
-# ---- ADD ALBUM ART TO DATA SAFELY ----
-album_art_lookup <- album_art_lookup %>%
-  distinct(Song, Artist, .keep_all = TRUE)
-
-spotify_long <- spotify_long %>%
-  select(-any_of(c("album_art", "album_art.x", "album_art.y"))) %>%
-  left_join(album_art_lookup, by = c("Song", "Artist"))
 
 # ---- UI ----
 ui <- fluidPage(
@@ -282,7 +127,6 @@ ui <- fluidPage(
           input.tabs == 'Movement' ||
           input.tabs == 'Yearly Story'
         ",
-        
         selectInput(
           "year",
           "Select Year:",
@@ -293,7 +137,6 @@ ui <- fluidPage(
       
       conditionalPanel(
         condition = "input.tabs == 'Artist Timeline'",
-        
         selectizeInput(
           "artist_select",
           "Select Artist:",
@@ -305,14 +148,12 @@ ui <- fluidPage(
       
       conditionalPanel(
         condition = "input.tabs == 'Year Comparison'",
-        
         selectInput(
           "year_one",
           "Compare Year 1:",
           choices = sort(unique(spotify_long$Year)),
           selected = min(spotify_long$Year)
         ),
-        
         selectInput(
           "year_two",
           "Compare Year 2:",
@@ -328,14 +169,11 @@ ui <- fluidPage(
         
         tabPanel(
           "Home",
-          
           div(
             class = "home-card",
             h2("Welcome to My Spotify Wrapped Dashboard"),
-            p("This project explores ten years of my Spotify Wrapped data, from 2016 through 2025. I collected my yearly Wrapped playlists, organized them into a spreadsheet, and turned them into an interactive R Shiny dashboard."),
-            p("The goal of this project is to show how my music taste has changed over time — which songs stayed with me, which artists defined different eras, and how genres shifted throughout my life.")
+            p("This project explores ten years of my Spotify Wrapped data, from 2016 through 2025. It uses saved Spotify Wrapped data, album artwork, and interactive visualizations to show how my music taste changed over time.")
           ),
-          
           div(
             class = "home-card",
             h3("What You Can Explore"),
@@ -349,12 +187,6 @@ ui <- fluidPage(
               tags$li(tags$a("Year Comparison", class = "home-link", onclick = "$('.nav a:contains(\"Year Comparison\")').tab('show');")),
               tags$li(tags$a("Yearly Story", class = "home-link", onclick = "$('.nav a:contains(\"Yearly Story\")').tab('show');"))
             )
-          ),
-          
-          div(
-            class = "home-card",
-            h3("Project Theme"),
-            p("This dashboard is designed to feel like a personal version of Spotify Wrapped. It combines data visualization, music history, album artwork, and personal storytelling.")
           )
         ),
         
@@ -363,7 +195,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Top Songs"),
-            p("Explore the songs that defined each year of my Spotify Wrapped.")
+            p("Explore the songs that defined each selected year, including rank, artist, genre, movement, appearance count, and album artwork.")
           ),
           DTOutput("topSongs")
         ),
@@ -373,7 +205,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Top Artists"),
-            p("This visualization shows the artists who appeared most frequently across my Wrapped history, broken down by genre contribution. Featured artists and collaborations are included.")
+            p("See the artists who appeared most often across all years, including featured artists and collaborators.")
           ),
           plotOutput("topArtists")
         ),
@@ -383,7 +215,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Movement"),
-            p("This chart tracks the biggest rises and falls in ranking for songs within a selected year. Green bars represent upward movement, while red bars represent declines.")
+            p("Track the biggest rises and falls in song rankings for a selected year.")
           ),
           plotOutput("movementPlot")
         ),
@@ -393,7 +225,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Genre Evolution"),
-            p("This area chart visualizes how my music taste evolved over time. It highlights the rise and fall of genres across ten years of Spotify Wrapped history.")
+            p("View how genre appearances changed across the full ten-year period.")
           ),
           plotOutput("genreEvolution")
         ),
@@ -403,7 +235,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Song Longevity"),
-            p("This section highlights every song that appeared on my Spotify Wrapped at least twice. It shows which tracks stayed relevant over multiple years and became long-term favorites.")
+            p("See every song that appeared on my Wrapped at least twice.")
           ),
           DTOutput("songLongevityTable")
         ),
@@ -413,7 +245,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Artist Timeline"),
-            p("Follow an artist's journey across my Spotify Wrapped history. This section tracks yearly appearances, rankings, genres, and every song connected to the selected artist.")
+            p("Follow a selected artist across my Wrapped history, including album artwork for every song.")
           ),
           plotOutput("artistTimeline"),
           br(),
@@ -425,7 +257,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Year Comparison"),
-            p("Compare two Spotify Wrapped years side by side. This section shows genre changes, shared songs, shared artists, and how much my music taste shifted between two years.")
+            p("Compare two Wrapped years side by side using genre shifts, shared songs, and shared artists.")
           ),
           plotOutput("yearComparisonGenrePlot"),
           br(),
@@ -441,7 +273,7 @@ ui <- fluidPage(
           div(
             class = "home-card",
             h4("Yearly Story"),
-            p("This section summarizes the identity of each year — the defining song, artist, genre, and overall listening trends that shaped that chapter of my Spotify Wrapped history.")
+            p("Summarize each selected year with its defining song, artist, genre, and key stats.")
           ),
           h3(textOutput("storyTitle")),
           fluidRow(
@@ -462,18 +294,15 @@ ui <- fluidPage(
 server <- function(input, output) {
   
   year_data <- reactive({
-    spotify_long %>%
-      filter(Year == input$year)
+    spotify_long %>% filter(Year == input$year)
   })
   
   year_one_data <- reactive({
-    spotify_long %>%
-      filter(Year == input$year_one)
+    spotify_long %>% filter(Year == input$year_one)
   })
   
   year_two_data <- reactive({
-    spotify_long %>%
-      filter(Year == input$year_two)
+    spotify_long %>% filter(Year == input$year_two)
   })
   
   output$topSongs <- renderDT({
@@ -487,15 +316,10 @@ server <- function(input, output) {
         )
       ) %>%
       select(Cover, Rank, Song, Artist, Genre, Movement, Appearance) %>%
-      datatable(
-        escape = FALSE,
-        options = list(pageLength = 10),
-        rownames = FALSE
-      )
+      datatable(escape = FALSE, options = list(pageLength = 10), rownames = FALSE)
   })
   
   output$topArtists <- renderPlot({
-    
     spotify_long_clean <- clean_artists(spotify_long)
     
     top_artists <- spotify_long_clean %>%
@@ -506,8 +330,7 @@ server <- function(input, output) {
       summarise(Total = sum(Appearance), .groups = "drop") %>%
       arrange(desc(Total))
     
-    top15 <- artist_totals %>%
-      slice_head(n = 15)
+    top15 <- artist_totals %>% slice_head(n = 15)
     
     plot_data <- top_artists %>%
       filter(Artist %in% top15$Artist) %>%
@@ -517,23 +340,24 @@ server <- function(input, output) {
       geom_col() +
       coord_flip() +
       scale_y_continuous(breaks = seq(0, max(plot_data$Total), by = 5)) +
+      scale_fill_manual(values = c(
+        "Country" = "#1DB954",
+        "Rap" = "#A259FF",
+        "Hip Hop" = "#FF4D6D",
+        "Pop" = "#FFD60A",
+        "Dance Pop" = "#00C2FF",
+        "EDM" = "#7B2CBF",
+        "Indie" = "#F15BB5",
+        "Pop Country" = "#F4A261",
+        "Pop Rap" = "#2EC4B6",
+        "Latin" = "#06D6A0"
+      )) +
       labs(
         title = "Top Artists by Genre",
         x = "Artist",
         y = "Appearances",
         fill = "Genre"
       ) +
-      scale_fill_manual(values = c(
-  "Country" = "#1DB954",
-  "Rap" = "#A259FF",
-  "Hip Hop" = "#FF4D6D",
-  "Pop" = "#FFD60A",
-  "Dance Pop" = "#00C2FF",
-  "EDM" = "#7B2CBF",
-  "Indie" = "#F15BB5",
-  "Pop Country" = "#F4A261",
-  "Latin" = "#06D6A0"
-)) +
       spotify_theme
   })
   
@@ -541,11 +365,7 @@ server <- function(input, output) {
     year_data() %>%
       filter(!is.na(Movement)) %>%
       slice_head(n = 15) %>%
-      ggplot(aes(
-        x = reorder(Song, Movement),
-        y = Movement,
-        fill = Movement > 0
-      )) +
+      ggplot(aes(x = reorder(Song, Movement), y = Movement, fill = Movement > 0)) +
       geom_col() +
       coord_flip() +
       scale_fill_manual(values = c("TRUE" = spotify_green, "FALSE" = "#E0245E")) +
@@ -559,7 +379,6 @@ server <- function(input, output) {
   })
   
   output$genreEvolution <- renderPlot({
-    
     genre_data <- spotify_long %>%
       group_by(Year, Genre) %>%
       summarise(Appearance = n(), .groups = "drop") %>%
@@ -575,16 +394,17 @@ server <- function(input, output) {
         breaks = seq(min(spotify_long$Year), max(spotify_long$Year), by = 1)
       ) +
       scale_fill_manual(values = c(
-  "Country" = "#1DB954",     
-  "Rap" = "#A259FF",         
-  "Pop" = "#FFD60A",       
-  "Dance Pop" = "#00C2FF",  
-  "Indie" = "#FF4D9D",       
-  "Hip Hop" = "#FF6B35",     
-  "EDM" = "#4361EE",         
-  "Pop Rap" = "#2EC4B6",     
-  "Latin" = "#06D6A0"
-)) +
+        "Country" = "#1DB954",
+        "Rap" = "#A259FF",
+        "Pop" = "#FFD60A",
+        "Dance Pop" = "#00C2FF",
+        "Indie" = "#FF4D9D",
+        "Hip Hop" = "#FF6B35",
+        "EDM" = "#4361EE",
+        "Pop Rap" = "#2EC4B6",
+        "Latin" = "#06D6A0"
+      )) +
+      guides(fill = guide_legend(reverse = TRUE)) +
       labs(
         title = "Genre Evolution Over Time",
         subtitle = "How my music taste changed from 2016–2025",
@@ -596,7 +416,6 @@ server <- function(input, output) {
   })
   
   output$songLongevityTable <- renderDT({
-    
     spotify_long %>%
       group_by(Song, Artist) %>%
       summarise(
@@ -617,25 +436,11 @@ server <- function(input, output) {
           paste0("<img src='", album_art, "' height='60' style='border-radius:8px;'>")
         )
       ) %>%
-      select(
-        Cover,
-        Song,
-        Artist,
-        Years_On_Wrapped,
-        First_Year,
-        Last_Year,
-        Best_Rank,
-        Genres
-      ) %>%
-      datatable(
-        escape = FALSE,
-        options = list(pageLength = 25),
-        rownames = FALSE
-      )
+      select(Cover, Song, Artist, Years_On_Wrapped, First_Year, Last_Year, Best_Rank, Genres) %>%
+      datatable(escape = FALSE, options = list(pageLength = 25), rownames = FALSE)
   })
   
   output$artistTimeline <- renderPlot({
-    
     artist_data <- clean_artists(spotify_long) %>%
       filter(Artist == input$artist_select) %>%
       group_by(Year) %>%
@@ -673,69 +478,41 @@ server <- function(input, output) {
           paste0("<img src='", album_art, "' height='60' style='border-radius:8px;'>")
         )
       ) %>%
-      select(
-        Cover,
-        Year,
-        Rank,
-        Song,
-        Artist,
-        Genre,
-        Movement,
-        Appearance
-      ) %>%
-      datatable(
-        escape = FALSE,
-        options = list(pageLength = 15),
-        rownames = FALSE
-      )
+      select(Cover, Year, Rank, Song, Artist, Genre, Movement, Appearance) %>%
+      datatable(escape = FALSE, options = list(pageLength = 15), rownames = FALSE)
   })
   
- output$yearComparisonGenrePlot <- renderPlot({
-  
-  comparison_data <- spotify_long %>%
-    filter(Year %in% c(input$year_one, input$year_two)) %>%
-    count(Year, Genre, name = "Songs")
-  
-  ggplot(
-    comparison_data,
-    aes(x = Genre, y = Songs, fill = factor(Year))
-  ) +
-    geom_col(position = "dodge") +
-    coord_flip() +
+  output$yearComparisonGenrePlot <- renderPlot({
+    comparison_data <- spotify_long %>%
+      filter(Year %in% c(input$year_one, input$year_two)) %>%
+      count(Year, Genre, name = "Songs")
     
-    scale_fill_manual(
-      values = setNames(
-        c("#5F8F7B", "#1DB954"),
-        c(as.character(input$year_one),
-          as.character(input$year_two))
-      )
-    ) +
-    
-    labs(
-      title = paste("Genre Comparison:", input$year_one, "vs", input$year_two),
-      x = "Genre",
-      y = "Number of Songs",
-      fill = "Year"
-    ) +
-    
-    spotify_theme
-})
+    ggplot(comparison_data, aes(x = Genre, y = Songs, fill = factor(Year))) +
+      geom_col(position = "dodge") +
+      coord_flip() +
+      scale_fill_manual(
+        values = setNames(
+          c("#5F8F7B", "#1DB954"),
+          c(as.character(input$year_one), as.character(input$year_two))
+        )
+      ) +
+      labs(
+        title = paste("Genre Comparison:", input$year_one, "vs", input$year_two),
+        x = "Genre",
+        y = "Number of Songs",
+        fill = "Year"
+      ) +
+      spotify_theme
+  })
   
   output$sharedSongsTable <- renderDT({
-    
     songs_one <- year_one_data() %>%
       select(Song, Artist, Genre, Rank, album_art) %>%
-      rename(
-        Rank_Year_1 = Rank,
-        Genre_Year_1 = Genre
-      )
+      rename(Rank_Year_1 = Rank, Genre_Year_1 = Genre)
     
     songs_two <- year_two_data() %>%
       select(Song, Artist, Genre, Rank) %>%
-      rename(
-        Rank_Year_2 = Rank,
-        Genre_Year_2 = Genre
-      )
+      rename(Rank_Year_2 = Rank, Genre_Year_2 = Genre)
     
     inner_join(songs_one, songs_two, by = c("Song", "Artist")) %>%
       mutate(
@@ -746,26 +523,12 @@ server <- function(input, output) {
           paste0("<img src='", album_art, "' height='60' style='border-radius:8px;'>")
         )
       ) %>%
-      select(
-        Cover,
-        Song,
-        Artist,
-        Genre_Year_1,
-        Rank_Year_1,
-        Genre_Year_2,
-        Rank_Year_2,
-        Rank_Change
-      ) %>%
+      select(Cover, Song, Artist, Genre_Year_1, Rank_Year_1, Genre_Year_2, Rank_Year_2, Rank_Change) %>%
       arrange(Rank_Year_2) %>%
-      datatable(
-        escape = FALSE,
-        options = list(pageLength = 10),
-        rownames = FALSE
-      )
+      datatable(escape = FALSE, options = list(pageLength = 10), rownames = FALSE)
   })
   
   output$sharedArtistsTable <- renderDT({
-    
     artists_one <- clean_artists(year_one_data()) %>%
       count(Artist, name = "Appearances_Year_1")
     
@@ -773,14 +536,9 @@ server <- function(input, output) {
       count(Artist, name = "Appearances_Year_2")
     
     inner_join(artists_one, artists_two, by = "Artist") %>%
-      mutate(
-        Appearance_Change = Appearances_Year_2 - Appearances_Year_1
-      ) %>%
+      mutate(Appearance_Change = Appearances_Year_2 - Appearances_Year_1) %>%
       arrange(desc(Appearances_Year_2)) %>%
-      datatable(
-        options = list(pageLength = 15),
-        rownames = FALSE
-      )
+      datatable(options = list(pageLength = 15), rownames = FALSE)
   })
   
   output$storyTitle <- renderText({
@@ -788,40 +546,30 @@ server <- function(input, output) {
   })
   
   output$definingSong <- renderText({
-    top_song <- year_data() %>%
-      arrange(Rank) %>%
-      slice_head(n = 1)
-    
+    top_song <- year_data() %>% arrange(Rank) %>% slice_head(n = 1)
     paste0(top_song$Song, " by ", top_song$Artist)
   })
   
   output$definingArtist <- renderText({
-    top_artist <- clean_artists(year_data()) %>%
-      count(Artist, sort = TRUE) %>%
-      slice_head(n = 1)
-    
+    top_artist <- clean_artists(year_data()) %>% count(Artist, sort = TRUE) %>% slice_head(n = 1)
     paste0(top_artist$Artist, " (", top_artist$n, " appearances)")
   })
   
   output$definingGenre <- renderText({
-    top_genre <- year_data() %>%
-      count(Genre, sort = TRUE) %>%
-      slice_head(n = 1)
-    
+    top_genre <- year_data() %>% count(Genre, sort = TRUE) %>% slice_head(n = 1)
     paste0(top_genre$Genre, " (", top_genre$n, " songs)")
   })
   
   output$yearStoryTable <- renderDT({
-    summary_table <- year_data() %>%
+    year_data() %>%
       summarise(
         Total_Songs = n(),
         Unique_Artists = n_distinct(clean_artists(year_data())$Artist),
         Unique_Genres = n_distinct(Genre),
         Biggest_Upward_Move = max(Movement, na.rm = TRUE),
         Biggest_Drop = min(Movement, na.rm = TRUE)
-      )
-    
-    datatable(summary_table, options = list(dom = "t"), rownames = FALSE)
+      ) %>%
+      datatable(options = list(dom = "t"), rownames = FALSE)
   })
 }
 
